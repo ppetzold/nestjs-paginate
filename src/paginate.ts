@@ -501,6 +501,12 @@ export async function paginate<T extends ObjectLiteral>(
         }
     }
 
+    const sortSelections: [string, string][] = []
+    const addSortSelection = (selection: string, selectionAliasName: string): void => {
+        sortSelections.push([selection, selectionAliasName])
+        queryBuilder.addSelect(selection, selectionAliasName)
+    }
+
     if (isPaginated) {
         config.paginationType = config.paginationType || PaginationType.TAKE_AND_SKIP
 
@@ -683,7 +689,7 @@ export async function paginate<T extends ObjectLiteral>(
                         ? `CONCAT(${cursorExpressions.join(', ')})`
                         : cursorExpressions.join(' || ')
                     : cursorExpressions[0]
-            queryBuilder.addSelect(cursorExpression, 'cursor')
+            addSortSelection(cursorExpression, 'cursor')
 
             if (query.cursor) {
                 queryBuilder.andWhere(`${cursorExpression} < :cursor`, { cursor: query.cursor })
@@ -767,12 +773,12 @@ export async function paginate<T extends ObjectLiteral>(
                     })
                     .join(', ')})`
                 const polymorphAlias = `_polymorph_${sortColumn.join('_').replace(/[^a-zA-Z0-9]/g, '_')}`.toLowerCase()
-                queryBuilder.addSelect(coalesceExpr, polymorphAlias)
+                addSortSelection(coalesceExpr, polymorphAlias)
 
                 if (isMySqlOrMariaDb) {
                     if (nullSort) {
                         const selectionAliasName = `${polymorphAlias}IsNull`
-                        queryBuilder.addSelect(`${coalesceExpr} ${nullSort}`, selectionAliasName)
+                        addSortSelection(`${coalesceExpr} ${nullSort}`, selectionAliasName)
                         queryBuilder.addOrderBy(selectionAliasName)
                     }
                     queryBuilder.addOrderBy(polymorphAlias, sortDirection)
@@ -803,7 +809,8 @@ export async function paginate<T extends ObjectLiteral>(
                 queryBuilder
             )
 
-            if ((isVirtualProperty && virtualQuery && !isMySqlOrMariaDb) || isJsonbPath) {
+            let nullSortExpression = alias
+            if ((isVirtualProperty && virtualQuery) || isJsonbPath) {
                 const subqueryExpr = isJsonbPath
                     ? alias // fixColumnAlias already returns the extraction expression
                     : fixColumnAlias(
@@ -821,16 +828,18 @@ export async function paginate<T extends ObjectLiteral>(
                           '_'
                       )}_sort`.toLowerCase()
                     : `${alias}_vc_sort`.toLowerCase()
-                queryBuilder.addSelect(subqueryExpr, vcSortAlias)
+                addSortSelection(subqueryExpr, vcSortAlias)
                 alias = vcSortAlias
+                nullSortExpression = subqueryExpr
             } else if (isVirtualProperty) {
                 alias = quoteColumn(alias, isMySqlOrMariaDb)
+                nullSortExpression = alias
             }
 
             if (isMySqlOrMariaDb) {
                 if (nullSort) {
                     const selectionAliasName = `${alias.replace(/\./g, '_')}IsNull`
-                    queryBuilder.addSelect(`${alias} ${nullSort}`, selectionAliasName)
+                    addSortSelection(`${nullSortExpression} ${nullSort}`, selectionAliasName)
                     queryBuilder.addOrderBy(selectionAliasName)
                 }
                 queryBuilder.addOrderBy(alias, order[1])
@@ -947,6 +956,9 @@ export async function paginate<T extends ObjectLiteral>(
         }
 
         queryBuilder.select(cols)
+        for (const [selection, selectionAliasName] of sortSelections) {
+            queryBuilder.addSelect(selection, selectionAliasName)
+        }
     }
 
     if (config.where && isRepository(repo)) {
