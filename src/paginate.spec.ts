@@ -881,6 +881,26 @@ describe('paginate', () => {
             expect(result.data.some((cat) => !cat.bestFriend && !!cat.nemesis)).toBe(true)
         })
 
+        it('should sort by a polymorphic column group when select is used', async () => {
+            const config: PaginateConfig<CatEntity> = {
+                sortableColumns: ['id', 'bestFriend.age', 'nemesis.age'],
+                relations: { bestFriend: true, nemesis: true },
+            }
+            const sortBy: PaginateQuery['sortBy'] = [
+                [['bestFriend.age', 'nemesis.age'], 'ASC'],
+                ['id', 'ASC'],
+            ]
+
+            const expected = await paginate<CatEntity>({ path: '', sortBy }, catRepo, config)
+            const result = await paginate<CatEntity>({ path: '', sortBy }, catRepo, {
+                ...config,
+                select: ['id', 'name', 'bestFriend.age', 'nemesis.age'],
+            })
+
+            expect(result.data.map(({ id }) => id)).toStrictEqual(expected.data.map(({ id }) => id))
+            result.data.forEach((cat) => expect(cat.color).not.toBeDefined())
+        })
+
         it('should sort by a polymorphic column group using COALESCE (DESC)', async () => {
             const config: PaginateConfig<CatEntity> = {
                 sortableColumns: ['id', 'bestFriend.age', 'nemesis.age'],
@@ -1061,6 +1081,26 @@ describe('paginate', () => {
 
         expect(result.data).toStrictEqual(catHomesClone.sort((a, b) => b.cat.id - a.cat.id))
         expect(result.links.current).toBe('?page=1&limit=20&sortBy=cat.id:DESC')
+    })
+
+    it('should handle nullSort when select is used', async () => {
+        const config: PaginateConfig<CatEntity> = {
+            sortableColumns: ['id', 'age'],
+            nullSort: 'last',
+        }
+        const sortBy: PaginateQuery['sortBy'] = [
+            ['age', 'ASC'],
+            ['id', 'ASC'],
+        ]
+
+        const expected = await paginate<CatEntity>({ path: '', sortBy }, catRepo, config)
+        const result = await paginate<CatEntity>({ path: '', sortBy }, catRepo, {
+            ...config,
+            select: ['id', 'name', 'age'],
+        })
+
+        expect(result.data.map(({ id }) => id)).toStrictEqual(expected.data.map(({ id }) => id))
+        result.data.forEach((cat) => expect(cat.color).not.toBeDefined())
     })
 
     it('should handle nullSort with relations properly', async () => {
@@ -3991,6 +4031,26 @@ describe('paginate', () => {
             expect(result.links.next).toBeUndefined()
             expect(result.links.current).toBe('?page=1&limit=20&sortBy=home.countCat:ASC')
         })
+
+        it('should return result sorted by a virtual column in main entity when select is used', async () => {
+            const config: PaginateConfig<CatHomeEntity> = {
+                sortableColumns: ['countCat', 'id'],
+            }
+            const sortBy: PaginateQuery['sortBy'] = [
+                ['countCat', 'DESC'],
+                ['id', 'ASC'],
+            ]
+
+            const expected = await paginate<CatHomeEntity>({ path: '', sortBy }, catHomeRepo, config)
+            const result = await paginate<CatHomeEntity>({ path: '', sortBy }, catHomeRepo, {
+                ...config,
+                select: ['id', 'name'],
+            })
+
+            expect(result.data.map((home) => ({ ...home }))).toStrictEqual(
+                expected.data.map(({ id, name }) => ({ id, name }))
+            )
+        })
     })
 
     describe('cursor pagination', () => {
@@ -4012,6 +4072,22 @@ describe('paginate', () => {
                 expect(result.meta.cursor).toBeUndefined()
                 expect(result.links.previous).toBe('?limit=2&sortBy=id:DESC&cursor=V00000000001V0000') // id=1, DESC (Milo) -> V + LPAD(1, 11, '0') + V + LPAD(0, 4, '0')
                 expect(result.links.next).toBe(`?limit=2&sortBy=id:ASC&cursor=V99999999998X0000`) // id=2, ASC (Garfield) -> V + 10^11 - 2 + X + LPAD(0, 4, '0')
+            })
+
+            it('should paginate using cursor when select is used', async () => {
+                const config: PaginateConfig<CatEntity> = {
+                    sortableColumns: ['id'],
+                    paginationType: PaginationType.CURSOR,
+                    defaultLimit: 2,
+                }
+
+                const expected = await paginate<CatEntity>({ path: '' }, catRepo, config)
+                const result = await paginate<CatEntity>({ path: '' }, catRepo, { ...config, select: ['id', 'name'] })
+
+                expect(result.data.map((cat) => ({ ...cat }))).toStrictEqual(
+                    expected.data.map(({ id, name }) => ({ id, name }))
+                )
+                expect(result.links.next).toBe(expected.links.next)
             })
 
             it('should paginate using cursor (id, ASC)', async () => {
