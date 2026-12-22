@@ -58,7 +58,10 @@ function expressContextFactory(query: ExpressRequest['query']): ExecutionContext
     return mockContext
 }
 
-function fastifyContextFactory(query: FastifyRequest['query']): ExecutionContext {
+function fastifyContextFactory(
+    query: FastifyRequest['query'],
+    host: Partial<Pick<FastifyRequest, 'host' | 'hostname'>> = { host: 'localhost', hostname: 'localhost' }
+): ExecutionContext {
     const mockContext: ExecutionContext = {
         getType: <ContextType>() => 'http' as ContextType,
         switchToHttp: (): HttpArgumentsHost =>
@@ -66,7 +69,7 @@ function fastifyContextFactory(query: FastifyRequest['query']): ExecutionContext
                 getRequest: (): Partial<FastifyRequest> =>
                     Object({
                         protocol: 'http',
-                        hostname: 'localhost',
+                        ...host,
                         url: '/items?search=2423',
                         originalUrl: '/items?search=2423',
                         query: query,
@@ -225,6 +228,22 @@ describe('Decorator', () => {
             select: ['name', 'createdAt'],
             cursor: 'abc123',
         })
+    })
+
+    it('should keep the port in the path with fastify 5', () => {
+        const context = fastifyContextFactory({}, { host: 'localhost:3000', hostname: 'localhost' })
+
+        const result: PaginateQuery = decoratorfactory(null, context)
+
+        expect(result.path).toBe('http://localhost:3000/items')
+    })
+
+    it('should keep the port in the path with fastify 4', () => {
+        const context = fastifyContextFactory({}, { hostname: 'localhost:3000' })
+
+        const result: PaginateQuery = decoratorfactory(null, context)
+
+        expect(result.path).toBe('http://localhost:3000/items')
     })
 
     it('should use default params if not valid values provided', () => {
