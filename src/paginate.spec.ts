@@ -3747,6 +3747,67 @@ describe('paginate', () => {
                 expect(result.links.current).toBe('?page=1&limit=20&sortBy=id:ASC&filter.metadata.length=$in:5,20')
             })
 
+            it('should keep the other filters on the same JSONB column next to $in', async () => {
+                const config: PaginateConfig<CatHairEntity> = {
+                    sortableColumns: ['id'],
+                    filterableColumns: {
+                        'metadata.length': true,
+                        'metadata.thickness': true,
+                    },
+                }
+                const run = async (filter: PaginateQuery['filter']) =>
+                    (await paginate<CatHairEntity>({ path: '', filter }, catHairRepo, config)).data
+
+                // thickness 1 or 5 → short, long; only long has length 20
+                expect(await run({ 'metadata.thickness': '$in:1,5', 'metadata.length': '$eq:20' })).toStrictEqual([
+                    catHairs[1],
+                ])
+                expect(await run({ 'metadata.length': '$eq:5', 'metadata.thickness': '$in:1,5' })).toStrictEqual([
+                    catHairs[0],
+                ])
+                expect(await run({ 'metadata.thickness': '$in:1,5', 'metadata.length': '$in:20,0.5' })).toStrictEqual([
+                    catHairs[1],
+                ])
+            })
+
+            it('should keep the other filters on the same JSONB column next to $in through a relation', async () => {
+                const config: PaginateConfig<CatEntity> = {
+                    sortableColumns: ['id'],
+                    filterableColumns: {
+                        'home.config.theme': true,
+                        'home.config.nested.tag': true,
+                    },
+                }
+                const query: PaginateQuery = {
+                    path: '',
+                    filter: {
+                        'home.config.theme': '$in:dark,light',
+                        'home.config.nested.tag': '$eq:vip',
+                    },
+                }
+
+                const result = await paginate<CatEntity>(query, catRepo, config)
+
+                // all three homes are dark or light, only cats[2]=Shadow has nested.tag = 'vip'
+                expect(result.data.map((c) => c.name)).toStrictEqual(['Shadow'])
+            })
+
+            it('should negate a JSONB filter through a relation', async () => {
+                const config: PaginateConfig<CatEntity> = {
+                    sortableColumns: ['id'],
+                    filterableColumns: { 'home.config.theme': true },
+                }
+                const run = async (query: Partial<PaginateQuery>) =>
+                    (await paginate<CatEntity>({ path: '', ...query }, catRepo, config)).data.map((c) => c.name)
+
+                // Milo and Shadow have a dark home, Garfield a light one, the others have no home
+                const notDark = cats.map((c) => c.name).filter((name) => !['Milo', 'Shadow'].includes(name))
+                const homeless = notDark.filter((name) => name !== 'Garfield')
+                expect(await run({ filter: { 'home.config.theme': '$none:$eq:dark' } })).toStrictEqual(notDark)
+                expect(await run({ filterExpression: 'NOT home.config.theme=$eq:dark' })).toStrictEqual(notDark)
+                expect(await run({ filter: { 'home.config.theme': '$none:$in:dark,light' } })).toStrictEqual(homeless)
+            })
+
             // Operators other than $eq/$in/$contains use the `#>>` extraction path instead of
             // JsonContains. That path keys the filter on the full `column.key` path, which the
             // relation resolver used to reject ("No relation or embedded found"). Extraction
@@ -6131,6 +6192,14 @@ describe('paginate', () => {
                 expect(names(await runJson('metadata.thickness=$in:1,10 AND NOT metadata.length=$eq:5'))).toStrictEqual(
                     ['buzzed']
                 )
+            })
+
+            it('negates a jsonb $in leaf', async () => {
+                expect(
+                    names(await runJson('metadata.thickness=$in:1,5,10 AND NOT metadata.length=$in:5,20'))
+                ).toStrictEqual(['buzzed'])
+                // negating NOT IN gives back IN
+                expect(names(await runJson('NOT metadata.length=$not:$in:5,20'))).toStrictEqual(['short', 'long'])
             })
 
             it('filters an array column with $contains', async () => {
