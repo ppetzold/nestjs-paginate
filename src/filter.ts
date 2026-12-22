@@ -293,7 +293,7 @@ export function addWhereCondition<T>(
     // `~` is not a valid parameter-name character, so sanitise it for polymorphic columns.
     const paramColumn = isPolymorphic ? column.replace(/[^a-zA-Z0-9_]/g, '_') : columnProperties.column
 
-    filter[column].forEach((columnFilter: Filter, index: number) => {
+    const buildCondition = (columnFilter: Filter, index: number) => {
         // The suffix keeps parameter names unique when the same column appears in several
         // leaves of a filter expression (e.g. `color=$eq:a OR color=$eq:b`).
         const columnNamePerIteration = `${paramColumn}${index}${paramKeySuffix}`
@@ -308,13 +308,28 @@ export function addWhereCondition<T>(
         ) {
             condition.parameters[0] = `cardinality(${condition.parameters[0]})`
         }
-        const expression = qb['createWhereConditionExpression'](condition)
-        if (columnFilter.comparator === FilterComparator.OR) {
-            qb.orWhere(expression, parameters)
+        return [qb['createWhereConditionExpression'](condition), parameters] as const
+    }
+
+    // OR terms belong to the AND term before them (a JSONB `$in` expansion). They need their own
+    // brackets, or they would also OR away the other filters on the same column.
+    const groups: (readonly [string, { [key: string]: string }])[][] = []
+    filter[column].forEach((columnFilter: Filter, index: number) => {
+        const term = buildCondition(columnFilter, index)
+        if (columnFilter.comparator === FilterComparator.OR && groups.length) {
+            groups[groups.length - 1].push(term)
         } else {
-            qb.andWhere(expression, parameters)
+            groups.push([term])
         }
     })
+
+    for (const group of groups) {
+        if (group.length === 1) {
+            qb.andWhere(...group[0])
+        } else {
+            qb.andWhere(new Brackets((bracket) => group.forEach((term) => bracket.orWhere(...term))))
+        }
+    }
 }
 
 export function parseFilterToken(raw?: string): FilterToken | null {
@@ -552,7 +567,7 @@ export function parseFilter<T>(
                                 {
                                     comparator: i === 0 ? params.comparator : FilterComparator.OR,
                                     findOperator: JsonContains(buildContainment(val.trim())),
-                                    quantifier: FilterQuantifier.ANY,
+                                    quantifier: params.quantifier,
                                 },
                             ]
                         })
@@ -562,7 +577,7 @@ export function parseFilter<T>(
                             {
                                 comparator: params.comparator,
                                 findOperator: JsonContains(buildContainment(token.value)),
-                                quantifier: FilterQuantifier.ANY,
+                                quantifier: params.quantifier,
                             },
                         ]
                     }
@@ -885,9 +900,14 @@ function applyExpressionLeaf(
     // rather than assuming the leaf column is present verbatim.
     for (const key of Object.keys(columnFilters)) {
         if (leaf.negated) {
-            for (const filter of columnFilters[key]) {
+            columnFilters[key].forEach((filter, index) => {
                 filter.findOperator = Not(filter.findOperator)
-            }
+                // NOT (a OR b) is NOT a AND NOT b, and the other way round (a JSONB `$in` expansion).
+                if (index > 0) {
+                    filter.comparator =
+                        filter.comparator === FilterComparator.OR ? FilterComparator.AND : FilterComparator.OR
+                }
+            })
         }
         addWhereCondition(qb, key, columnFilters, `_e${leafId}`)
     }
