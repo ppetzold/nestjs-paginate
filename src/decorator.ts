@@ -81,7 +81,8 @@ export const Paginate = createParamDecorator((_data: unknown, ctx: ExecutionCont
             if (isExpressRequest(request)) {
                 originalUrl = request.protocol + '://' + request.get('host') + request.originalUrl
             } else {
-                originalUrl = request.protocol + '://' + request.hostname + request.url
+                // Since Fastify 5 `hostname` has no port, `host` does. Fastify 4 only has `hostname`, port included.
+                originalUrl = request.protocol + '://' + (request.host ?? request.hostname) + request.url
             }
 
             const urlParts = new URL(originalUrl)
